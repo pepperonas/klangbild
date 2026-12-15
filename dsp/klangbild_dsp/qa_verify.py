@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 import numpy as np
 from .oscillators import SR
-from .spatial_mastering import biquad_hp
+from .spatial_mastering import biquad_hp, ffmpeg_bin
 
 OCTAVE_BANDS: list[tuple[int, int]] = [
     (25, 50),
@@ -51,7 +51,7 @@ def compute_octave_spectrum_db(mono: np.ndarray, sr: int = SR) -> dict[str, floa
 def measure_ebur128(audio_path: str) -> dict[str, float]:
     res = subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg_bin(),
             "-nostats",
             "-i",
             audio_path,
@@ -92,7 +92,7 @@ def _load_pcm_48k(audio_path: str) -> tuple[np.ndarray, int]:
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as tmp:
         subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", str(p), "-ac", "2", "-ar", str(SR), "-sample_fmt", "s16", tmp.name],
+            [ffmpeg_bin(), "-y", "-v", "error", "-i", str(p), "-ac", "2", "-ar", str(SR), "-sample_fmt", "s16", tmp.name],
             check=True,
         )
         return _load_pcm_48k(tmp.name)

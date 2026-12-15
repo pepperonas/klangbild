@@ -1,4 +1,3 @@
-use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use klangbild_agy::{AgyRunner, AgyTurnRequest};
 use klangbild_core::{
@@ -9,6 +8,7 @@ use klangbild_core::{
 use klangbild_ingest::{IngestPipeline, IngestedReference};
 use klangbild_library::{NewProjectInput, NewTakeInput, StudioLibrary};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::process::Command;
 
@@ -43,13 +43,44 @@ pub struct ExportOutcome {
     pub exported_files: Vec<String>,
 }
 
-fn discover_dsp_dir() -> PathBuf {
+fn discover_dsp_dir(data_dir: &Path) -> PathBuf {
+    if let Ok(custom) = std::env::var("KLANGBILD_DSP_DIR") {
+        let p = PathBuf::from(custom);
+        if p.exists() {
+            return p;
+        }
+    }
     let compile_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map(|p| p.join("dsp"))
         .unwrap_or_else(|| PathBuf::from("dsp"));
     if compile_root.exists() {
         return compile_root;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        // macOS .app bundle layout: klangbild.app/Contents/MacOS/klangbild -> ../Resources/_up_/dsp
+        if let Some(macos_dir) = exe.parent() {
+            let bundled = macos_dir.join("../Resources/_up_/dsp");
+            let app_dsp = data_dir.join("dsp");
+            if bundled.join("pyproject.toml").exists() && !app_dsp.join("pyproject.toml").exists() {
+                let _ = std::fs::create_dir_all(app_dsp.join("klangbild_dsp"));
+                let _ = std::fs::copy(
+                    bundled.join("pyproject.toml"),
+                    app_dsp.join("pyproject.toml"),
+                );
+                if let Ok(entries) = std::fs::read_dir(bundled.join("klangbild_dsp")) {
+                    for entry in entries.flatten() {
+                        let _ = std::fs::copy(
+                            entry.path(),
+                            app_dsp.join("klangbild_dsp").join(entry.file_name()),
+                        );
+                    }
+                }
+            }
+            if app_dsp.join("pyproject.toml").exists() {
+                return app_dsp;
+            }
+        }
     }
     std::env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
@@ -87,7 +118,12 @@ async fn get_studio_status(state: State<'_, StudioState>) -> Result<StudioStatus
         .await
         .map(|o| o.status.success())
         .unwrap_or(false);
-    let dsp_ready = state.dsp_dir.join(".venv").join("bin").join("python").exists();
+    let dsp_ready = state
+        .dsp_dir
+        .join(".venv")
+        .join("bin")
+        .join("python")
+        .exists();
     let quota = if agy_available {
         state.agy.fetch_quota().await
     } else {
@@ -296,8 +332,14 @@ async fn create_work(
         .await
         .map_err(|e| e.to_string())?;
 
-    let (wav_opt, m4a_opt, intro_opt, qa_opt, artworks) =
-        collect_take_artifacts(&state, &take_dir, req.mode, req.song.mastering_preset, active_dna.as_ref()).await?;
+    let (wav_opt, m4a_opt, intro_opt, qa_opt, artworks) = collect_take_artifacts(
+        &state,
+        &take_dir,
+        req.mode,
+        req.song.mastering_preset,
+        active_dna.as_ref(),
+    )
+    .await?;
 
     let summary = if outcome.response_text.trim().is_empty() {
         req.free_text_prompt.clone()
@@ -403,14 +445,15 @@ async fn refine_take(
         .await
         .map_err(|e| e.to_string())?;
 
-    let (mut wav_opt, mut m4a_opt, mut intro_opt, mut qa_opt, mut artworks) = collect_take_artifacts(
-        &state,
-        &new_take_dir,
-        prev_take.mode,
-        MasteringPreset::ClubStudio,
-        project.reference_dna.as_ref(),
-    )
-    .await?;
+    let (mut wav_opt, mut m4a_opt, mut intro_opt, mut qa_opt, mut artworks) =
+        collect_take_artifacts(
+            &state,
+            &new_take_dir,
+            prev_take.mode,
+            MasteringPreset::ClubStudio,
+            project.reference_dna.as_ref(),
+        )
+        .await?;
 
     // Preserve untouched assets from previous take if only audio or only artwork was refined
     if !regenerate_audio && wav_opt.is_none() {
@@ -477,7 +520,13 @@ async fn export_take_bundle(
     let safe_title: String = project
         .title
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let bundle_dir = Path::new(&destination_dir).join(format!(
         "{} - Take {:02}",
@@ -493,7 +542,9 @@ async fn export_take_bundle(
     if let Some(ref wav) = take.wav_path {
         if Path::new(wav).exists() {
             let dst = bundle_dir.join(format!("{safe_title}.wav"));
-            tokio::fs::copy(wav, &dst).await.map_err(|e| e.to_string())?;
+            tokio::fs::copy(wav, &dst)
+                .await
+                .map_err(|e| e.to_string())?;
             exported.push(dst.to_string_lossy().into_owned());
         }
     }
@@ -534,10 +585,14 @@ async fn export_take_bundle(
                     .status()
                     .await;
                 if !matches!(status, Ok(s) if s.success()) {
-                    tokio::fs::copy(m4a, &dst).await.map_err(|e| e.to_string())?;
+                    tokio::fs::copy(m4a, &dst)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 }
             } else {
-                tokio::fs::copy(m4a, &dst).await.map_err(|e| e.to_string())?;
+                tokio::fs::copy(m4a, &dst)
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
             exported.push(dst.to_string_lossy().into_owned());
         }
@@ -546,7 +601,9 @@ async fn export_take_bundle(
     if let Some(ref clip) = take.intro_clip_path {
         if Path::new(clip).exists() {
             let dst = bundle_dir.join(format!("{safe_title} - 18s Drop.m4a"));
-            tokio::fs::copy(clip, &dst).await.map_err(|e| e.to_string())?;
+            tokio::fs::copy(clip, &dst)
+                .await
+                .map_err(|e| e.to_string())?;
             exported.push(dst.to_string_lossy().into_owned());
         }
     }
@@ -555,7 +612,9 @@ async fn export_take_bundle(
         let src = Path::new(&art.file_path);
         if src.exists() {
             let dst = bundle_dir.join(art.aspect_ratio.filename_slug());
-            tokio::fs::copy(src, &dst).await.map_err(|e| e.to_string())?;
+            tokio::fs::copy(src, &dst)
+                .await
+                .map_err(|e| e.to_string())?;
             exported.push(dst.to_string_lossy().into_owned());
         }
     }
@@ -586,8 +645,12 @@ async fn collect_take_artifacts(
     let m4a_cand = take_dir.join("master.m4a");
     let qa_cand = take_dir.join("qa_report.json");
 
-    let wav_opt = wav_cand.exists().then(|| wav_cand.to_string_lossy().into_owned());
-    let mut m4a_opt = m4a_cand.exists().then(|| m4a_cand.to_string_lossy().into_owned());
+    let wav_opt = wav_cand
+        .exists()
+        .then(|| wav_cand.to_string_lossy().into_owned());
+    let mut m4a_opt = m4a_cand
+        .exists()
+        .then(|| m4a_cand.to_string_lossy().into_owned());
 
     if wav_opt.is_some() && m4a_opt.is_none() {
         let _ = Command::new(&state.ingest.ffmpeg_bin)
@@ -649,7 +712,12 @@ async fn collect_take_artifacts(
     let mut intro_opt = None;
     if matches!(mastering, MasteringPreset::GameSoundtrack) && wav_cand.exists() {
         let drop_sec = ref_dna
-            .and_then(|d| d.sections.iter().find(|s| s.role == "drop").map(|s| s.time_start_sec))
+            .and_then(|d| {
+                d.sections
+                    .iter()
+                    .find(|s| s.role == "drop")
+                    .map(|s| s.time_start_sec)
+            })
             .unwrap_or(15.0);
         let clip_path = take_dir.join("intro_18s.m4a");
         if state
@@ -686,7 +754,10 @@ async fn collect_take_artifacts(
                     let p = entry.path();
                     if klangbild_ingest::is_image_file(&p) {
                         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                        let ratio = if name.contains("16x9") || name.contains("stage") || name.contains("wide") {
+                        let ratio = if name.contains("16x9")
+                            || name.contains("stage")
+                            || name.contains("wide")
+                        {
                             AspectRatio::WideStage
                         } else if name.contains("9x16") || name.contains("story") {
                             AspectRatio::VerticalStory
@@ -714,10 +785,11 @@ pub fn run() {
         )
         .init();
 
-    let dsp_dir = discover_dsp_dir();
     let data_dir = default_data_dir();
+    let dsp_dir = discover_dsp_dir(&data_dir);
     let cache_dir = data_dir.join("cache");
-    let library = StudioLibrary::open(&data_dir).expect("failed to initialize klangbild SQLite library");
+    let library =
+        StudioLibrary::open(&data_dir).expect("failed to initialize klangbild SQLite library");
     let ingest = IngestPipeline::discover(dsp_dir.clone(), cache_dir);
     let agy = AgyRunner::discover();
 

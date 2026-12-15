@@ -1,7 +1,7 @@
-use std::path::{Path, PathBuf};
 use chrono::Utc;
 use klangbild_core::{ArtworkAsset, ProjectRecord, QaReport, ReferenceDna, StudioMode, TakeRecord};
 use rusqlite::{params, Connection};
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -55,7 +55,10 @@ impl StudioLibrary {
         let projects_dir = base_dir.join("projects");
         std::fs::create_dir_all(&projects_dir)?;
         let db_path = base_dir.join("klangbild.sqlite3");
-        let lib = Self { db_path, projects_dir };
+        let lib = Self {
+            db_path,
+            projects_dir,
+        };
         lib.init_schema()?;
         Ok(lib)
     }
@@ -64,7 +67,11 @@ impl StudioLibrary {
         &self.projects_dir
     }
 
-    pub fn prepare_take_dir(&self, project_id: &str, take_number: u32) -> Result<PathBuf, LibraryError> {
+    pub fn prepare_take_dir(
+        &self,
+        project_id: &str,
+        take_number: u32,
+    ) -> Result<PathBuf, LibraryError> {
         let dir = self
             .projects_dir
             .join(project_id)
@@ -119,7 +126,10 @@ impl StudioLibrary {
         Ok(())
     }
 
-    pub fn create_project(&self, input: NewProjectInput<'_>) -> Result<ProjectRecord, LibraryError> {
+    pub fn create_project(
+        &self,
+        input: NewProjectInput<'_>,
+    ) -> Result<ProjectRecord, LibraryError> {
         let id = uuid::Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let dna_json = input.reference_dna.map(serde_json::to_string).transpose()?;
@@ -254,9 +264,7 @@ impl StudioLibrary {
 
     pub fn list_projects(&self) -> Result<Vec<ProjectRecord>, LibraryError> {
         let conn = self.conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT id FROM projects ORDER BY updated_at DESC",
-        )?;
+        let mut stmt = conn.prepare("SELECT id FROM projects ORDER BY updated_at DESC")?;
         let ids: Vec<String> = stmt
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -280,7 +288,11 @@ impl StudioLibrary {
         Ok(())
     }
 
-    fn takes_for_project(&self, conn: &Connection, project_id: &str) -> Result<Vec<TakeRecord>, LibraryError> {
+    fn takes_for_project(
+        &self,
+        conn: &Connection,
+        project_id: &str,
+    ) -> Result<Vec<TakeRecord>, LibraryError> {
         let mut stmt = conn.prepare(
             "SELECT id, project_id, take_number, label, mode, model, twin_fidelity,
                     prompt_summary, agy_conversation_id, wav_path, m4a_path, intro_clip_path,
@@ -293,7 +305,8 @@ impl StudioLibrary {
             let mode_str: String = r.get(4)?;
             let mode: StudioMode = serde_json::from_str(&mode_str)?;
             let qa_str: Option<String> = r.get(12)?;
-            let qa_report: Option<QaReport> = qa_str.as_deref().map(serde_json::from_str).transpose()?;
+            let qa_report: Option<QaReport> =
+                qa_str.as_deref().map(serde_json::from_str).transpose()?;
             let art_str: String = r.get(13)?;
             let artworks: Vec<ArtworkAsset> = serde_json::from_str(&art_str)?;
             let tf: i64 = r.get(6)?;
@@ -385,6 +398,9 @@ mod tests {
 
         let loaded = lib.get_project(&proj.id).expect("reload");
         assert_eq!(loaded.takes.len(), 2);
-        assert_eq!(loaded.takes[1].agy_conversation_id.as_deref(), Some("conv-123"));
+        assert_eq!(
+            loaded.takes[1].agy_conversation_id.as_deref(),
+            Some("conv-123")
+        );
     }
 }

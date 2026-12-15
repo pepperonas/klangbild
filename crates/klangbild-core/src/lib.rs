@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -393,7 +393,11 @@ pub fn compile_creation_prompt(
 
     if let Some(d) = dna {
         let target_bpm = req.song.bpm_override.unwrap_or(d.bpm);
-        let target_key = req.song.key_override.clone().unwrap_or_else(|| d.key_name.clone());
+        let target_key = req
+            .song
+            .key_override
+            .clone()
+            .unwrap_or_else(|| d.key_name.clone());
         let target_dur = match req.song.duration_preset {
             DurationPreset::MatchReference => d.duration_sec.clamp(45.0, 270.0),
             DurationPreset::Loop30s => 30.0,
@@ -412,7 +416,9 @@ pub fn compile_creation_prompt(
              - Stem Energy Shares: `{:?}` (Prominent Vocals: {})\n\
              - Reference Loudness: {:.2} LUFS (LRA {:.2} LU) | Target Duration: ~{:.0}s\n\
              - 10-Band Reference Octave Spectrum (dBFS): `{:?}`",
-            req.reference_dna_path.as_deref().unwrap_or("ReferenceDna.json"),
+            req.reference_dna_path
+                .as_deref()
+                .unwrap_or("ReferenceDna.json"),
             d.source_title,
             d.duration_sec,
             d.analysis_backend,
@@ -493,7 +499,14 @@ pub fn compile_creation_prompt(
             .artwork
             .aspect_ratios
             .iter()
-            .map(|r| format!("  - `{}` -> save exact PNG to `{}/artwork/{}`", r.label(), take_dir, r.filename_slug()))
+            .map(|r| {
+                format!(
+                    "  - `{}` -> save exact PNG to `{}/artwork/{}`",
+                    r.label(),
+                    take_dir,
+                    r.filename_slug()
+                )
+            })
             .collect();
 
         let typo_rule = if req.artwork.include_typography {
@@ -619,8 +632,8 @@ mod tests {
         let prompt = compile_creation_prompt(
             &req,
             None,
-            "/Users/martin/claude/klangbild/dsp",
-            "/Users/martin/claude/klangbild/dsp/.venv/bin/python",
+            "/opt/klangbild/dsp",
+            "/opt/klangbild/dsp/.venv/bin/python",
             "/tmp/take1",
         );
 

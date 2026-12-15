@@ -12,7 +12,7 @@ dependencies = [
     "demucs>=4.0.1",
 ]
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
     "pytest>=8.2.0",
 ]

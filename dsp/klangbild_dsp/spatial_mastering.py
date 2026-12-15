@@ -6,11 +6,22 @@ Commandments 2, 3 & 4:
 """
 
 from __future__ import annotations
+import shutil
 import subprocess
 import wave
 import numpy as np
 from scipy.signal import butter, sosfilt, resample_poly
 from .oscillators import SR
+
+
+def ffmpeg_bin() -> str:
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for c in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if shutil.os.path.exists(c):
+            return c
+    return "ffmpeg"
 
 
 def _apply_sos(sig: np.ndarray, sos: np.ndarray) -> np.ndarray:
@@ -296,7 +307,7 @@ def export_master_files(
     if out_m4a_path:
         subprocess.run(
             [
-                "ffmpeg",
+                ffmpeg_bin(),
                 "-y",
                 "-v",
                 "error",

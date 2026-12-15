@@ -1,6 +1,6 @@
-use std::path::{Path, PathBuf};
 use klangbild_core::ReferenceDna;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 use tokio::process::Command;
 
@@ -39,9 +39,15 @@ pub struct IngestPipeline {
 impl IngestPipeline {
     pub fn discover(dsp_dir: PathBuf, cache_dir: PathBuf) -> Self {
         Self {
-            yt_dlp_bin: resolve_bin("yt-dlp", &["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp"]),
-            ffmpeg_bin: resolve_bin("ffmpeg", &["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]),
-            uv_bin: resolve_bin("uv", &["/Users/martin/.local/bin/uv", "/opt/homebrew/bin/uv"]),
+            yt_dlp_bin: resolve_bin(
+                "yt-dlp",
+                &["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp"],
+            ),
+            ffmpeg_bin: resolve_bin(
+                "ffmpeg",
+                &["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"],
+            ),
+            uv_bin: resolve_bin("uv", &["/opt/homebrew/bin/uv", "/usr/local/bin/uv"]),
             dsp_dir,
             cache_dir,
         }
@@ -52,7 +58,10 @@ impl IngestPipeline {
         if venv_py.exists() {
             venv_py
         } else {
-            resolve_bin("python3", &["/opt/homebrew/bin/python3", "/usr/bin/python3"])
+            resolve_bin(
+                "python3",
+                &["/opt/homebrew/bin/python3", "/usr/bin/python3"],
+            )
         }
     }
 
@@ -63,6 +72,7 @@ impl IngestPipeline {
             return Ok(py);
         }
         let out = Command::new(&self.uv_bin)
+            .env("PATH", enriched_macos_path())
             .arg("sync")
             .current_dir(&self.dsp_dir)
             .output()
@@ -77,10 +87,16 @@ impl IngestPipeline {
     }
 
     /// Downloads audio + thumbnail from a YouTube / SoundCloud / Bandcamp URL into the local cache.
-    pub async fn ingest_url(&self, url: &str, use_demucs: bool) -> Result<IngestedReference, IngestError> {
+    pub async fn ingest_url(
+        &self,
+        url: &str,
+        use_demucs: bool,
+    ) -> Result<IngestedReference, IngestError> {
         let trimmed = url.trim();
         if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
-            return Err(IngestError::InvalidInput(format!("Not a valid HTTP(S) URL: {trimmed}")));
+            return Err(IngestError::InvalidInput(format!(
+                "Not a valid HTTP(S) URL: {trimmed}"
+            )));
         }
 
         let slot_id = uuid::Uuid::new_v4().to_string();
@@ -89,12 +105,22 @@ impl IngestPipeline {
 
         // 1. Fetch title metadata cleanly
         let title_out = Command::new(&self.yt_dlp_bin)
+            .env("PATH", enriched_macos_path())
             .args(["--no-playlist", "--print", "%(title)s", trimmed])
             .output()
             .await?;
         let title = if title_out.status.success() {
-            let t = String::from_utf8_lossy(&title_out.stdout).lines().next().unwrap_or("URL Reference").trim().to_string();
-            if t.is_empty() { "URL Reference".to_string() } else { t }
+            let t = String::from_utf8_lossy(&title_out.stdout)
+                .lines()
+                .next()
+                .unwrap_or("URL Reference")
+                .trim()
+                .to_string();
+            if t.is_empty() {
+                "URL Reference".to_string()
+            } else {
+                t
+            }
         } else {
             "URL Reference".to_string()
         };
@@ -102,6 +128,7 @@ impl IngestPipeline {
         // 2. Download best audio + thumbnail converted to PNG into isolated cache
         let out_tpl = slot_dir.join("ref.%(ext)s").to_string_lossy().into_owned();
         let dl_out = Command::new(&self.yt_dlp_bin)
+            .env("PATH", enriched_macos_path())
             .args([
                 "--no-playlist",
                 "-x",
@@ -246,15 +273,17 @@ impl IngestPipeline {
     ) -> Result<ReferenceDna, IngestError> {
         let py = self.ensure_dsp_runtime().await?;
         let mut cmd = Command::new(&py);
-        cmd.current_dir(&self.dsp_dir).args([
-            "-m",
-            "klangbild_dsp.analyze_dna",
-            &audio_path.to_string_lossy(),
-            "--out",
-            &out_json_path.to_string_lossy(),
-            "--title",
-            title,
-        ]);
+        cmd.env("PATH", enriched_macos_path())
+            .current_dir(&self.dsp_dir)
+            .args([
+                "-m",
+                "klangbild_dsp.analyze_dna",
+                &audio_path.to_string_lossy(),
+                "--out",
+                &out_json_path.to_string_lossy(),
+                "--title",
+                title,
+            ]);
         if !use_demucs {
             cmd.arg("--no-demucs");
         }
@@ -313,7 +342,20 @@ impl IngestPipeline {
     }
 }
 
+pub fn enriched_macos_path() -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let base =
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
+    format!("{home}/.local/bin:{home}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
+}
+
 pub fn resolve_bin(name: &str, candidates: &[&str]) -> PathBuf {
+    if let Ok(home) = std::env::var("HOME") {
+        let local = Path::new(&home).join(".local").join("bin").join(name);
+        if local.exists() {
+            return local;
+        }
+    }
     for c in candidates {
         let p = Path::new(c);
         if p.exists() {
@@ -326,14 +368,24 @@ pub fn resolve_bin(name: &str, candidates: &[&str]) -> PathBuf {
 pub fn is_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "mp3" | "m4a" | "wav" | "flac" | "ogg" | "aac" | "opus" | "aiff"))
+        .map(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "mp3" | "m4a" | "wav" | "flac" | "ogg" | "aac" | "opus" | "aiff"
+            )
+        })
         .unwrap_or(false)
 }
 
 pub fn is_image_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "avif"))
+        .map(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "avif"
+            )
+        })
         .unwrap_or(false)
 }
 

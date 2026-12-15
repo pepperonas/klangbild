@@ -1,9 +1,9 @@
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::Arc;
 use klangbild_core::{AgyProgressEvent, NeonModel, QuotaLine};
 use regex::Regex;
 use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -45,18 +45,25 @@ pub struct AgyRunner {
     active_pid: Arc<Mutex<Option<u32>>>,
 }
 
+fn enriched_macos_path() -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let base =
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
+    format!("{home}/.local/bin:{home}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
+}
+
 impl AgyRunner {
     pub fn discover() -> Self {
-        let candidates = [
-            "/Users/martin/.local/bin/agy",
-            "/opt/homebrew/bin/agy",
-            "/usr/local/bin/agy",
-        ];
+        let mut candidates = Vec::new();
+        if let Ok(home) = std::env::var("HOME") {
+            candidates.push(Path::new(&home).join(".local/bin/agy"));
+        }
+        candidates.push(PathBuf::from("/opt/homebrew/bin/agy"));
+        candidates.push(PathBuf::from("/usr/local/bin/agy"));
         let mut agy_bin = PathBuf::from("agy");
-        for c in candidates {
-            let p = Path::new(c);
+        for p in candidates {
             if p.exists() {
-                agy_bin = p.to_path_buf();
+                agy_bin = p;
                 break;
             }
         }
@@ -80,7 +87,12 @@ impl AgyRunner {
 
     /// Queries `agy usage` to display remaining Antigravity Neon Subscription quota in the Studio status bar.
     pub async fn fetch_quota(&self) -> Vec<QuotaLine> {
-        let out = match Command::new(&self.agy_bin).arg("usage").output().await {
+        let out = match Command::new(&self.agy_bin)
+            .env("PATH", enriched_macos_path())
+            .arg("usage")
+            .output()
+            .await
+        {
             Ok(o) => o,
             Err(_) => return Vec::new(),
         };
@@ -107,7 +119,8 @@ impl AgyRunner {
         });
 
         let mut cmd = Command::new(&self.agy_bin);
-        cmd.current_dir(req.workspace_dir)
+        cmd.env("PATH", enriched_macos_path())
+            .current_dir(req.workspace_dir)
             .args([
                 "--dangerously-skip-permissions",
                 "--mode",
@@ -211,7 +224,10 @@ impl AgyRunner {
             }
         }
 
-        let status = child.wait().await.map_err(|e| AgyError::Failed(e.to_string()))?;
+        let status = child
+            .wait()
+            .await
+            .map_err(|e| AgyError::Failed(e.to_string()))?;
         let was_active = {
             let mut guard = self.active_pid.lock().await;
             guard.take().is_some()
@@ -224,7 +240,11 @@ impl AgyRunner {
 
         if !status.success() || matches!(result_status.as_deref(), Some(s) if s != "SUCCESS") {
             let err_msg = if stderr_text.trim().is_empty() {
-                format!("agy finished with status {:?} / {:?}", status.code(), result_status)
+                format!(
+                    "agy finished with status {:?} / {:?}",
+                    status.code(),
+                    result_status
+                )
             } else {
                 stderr_text.trim().to_string()
             };
@@ -330,7 +350,10 @@ pub fn parse_agy_usage(raw_output: &str) -> Vec<QuotaLine> {
     let mut out = Vec::new();
     for cap in line_re.captures_iter(&clean) {
         let pct = cap[3].parse::<u8>().unwrap_or(0);
-        let reset = cap.get(4).map(|m| m.as_str().trim().to_string()).filter(|s| !s.is_empty());
+        let reset = cap
+            .get(4)
+            .map(|m| m.as_str().trim().to_string())
+            .filter(|s| !s.is_empty());
         out.push(QuotaLine {
             family: cap[1].to_string(),
             window: cap[2].replace(" Limit Remaining", ""),

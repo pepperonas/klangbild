@@ -398,7 +398,7 @@ dependencies = [
     { name = "torchaudio" },
 ]
 
-[package.optional-dependencies]
+[package.dev-dependencies]
 dev = [
     { name = "pytest" },
 ]
@@ -407,13 +407,14 @@ dev = [
 requires-dist = [
     { name = "demucs", specifier = ">=4.0.1" },
     { name = "numpy", specifier = ">=1.26.4" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.2.0" },
     { name = "scipy", specifier = ">=1.13.0" },
     { name = "soundfile", specifier = ">=0.12.1" },
     { name = "torch", specifier = ">=2.3.0" },
     { name = "torchaudio", specifier = ">=2.3.0" },
 ]
-provides-extras = ["dev"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.2.0" }]
 
 [[package]]
 name = "lameenc"

@@ -23,6 +23,7 @@ import numpy as np
 
 from .oscillators import SR, NOTE_NAMES, midi_to_name
 from .qa_verify import compute_octave_spectrum_db, measure_ebur128
+from .spatial_mastering import ffmpeg_bin
 
 # Krumhansl-Kessler major & minor key profiles
 KRUMHANSL_MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
@@ -47,7 +48,7 @@ def _fft_bandpass(mono: np.ndarray, f_lo: float, f_hi: float, sr: int = SR) -> n
 def _load_stereo_48k(input_path: str, scratch_wav: Path) -> np.ndarray:
     subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg_bin(),
             "-y",
             "-v",
             "error",
