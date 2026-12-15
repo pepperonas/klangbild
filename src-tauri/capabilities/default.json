@@ -1,0 +1,13 @@
+{
+  "identifier": "default",
+  "description": "Permissions for the klangbild main studio window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "dialog:default",
+    "opener:default"
+  ]
+}

@@ -1,0 +1,35 @@
+[package]
+name = "klangbild"
+description = "Studio desktop app for reference-guided zero-noise music synthesis and visual artwork via Antigravity Neon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "klangbild_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.1", features = [] }
+
+[dependencies]
+klangbild-core.workspace = true
+klangbild-ingest.workspace = true
+klangbild-agy.workspace = true
+klangbild-library.workspace = true
+
+tauri = { version = "2.3", features = ["macos-private-api", "protocol-asset"] }
+tauri-plugin-dialog = "2.2"
+tauri-plugin-opener = "2.2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+base64 = "0.22"
+
+[lints]
+workspace = true

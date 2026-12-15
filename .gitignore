@@ -1,0 +1,24 @@
+# Rust & Tauri
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+
+# Frontend
+/node_modules/
+/dist/
+*.tsbuildinfo
+
+# Python DSP runtime
+/dsp/.venv/
+/dsp/__pycache__/
+/dsp/**/__pycache__/
+/dsp/.pytest_cache/
+*.pyc
+
+# Local studio cache, stems & secrets
+/studio-data/
+/cache/
+*.local.md
+.env
+.env.*
+.DS_Store
