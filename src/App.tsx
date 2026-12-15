@@ -80,22 +80,28 @@ const PROMPT_CHIPS_ATELIER = [
   'Keine Schriftzüge, keine Wasserzeichen, keine fremden Markenlogos',
 ]
 
-function describeTwinTier(pct: number): { badge: string; hint: string } {
+function describeTwinTier(pct: number, isAtelier: boolean): { badge: string; hint: string } {
   if (pct >= 75) {
     return {
-      badge: 'ENGER STIL- & GROOVE-ZWILLING',
-      hint: 'Hält BPM, Tonart/Camelot, Swing-Pocket, 4-Takt-Dramaturgie und 10-Band-Klangfarbe eng am Original — komponiert darüber eine eigenständige Geschwister-Melodie mit eigenem Charme.',
+      badge: isAtelier ? 'ENGE VISUELLE STIL- & LICHT-TREUE' : 'ENGER STIL- & GROOVE-ZWILLING',
+      hint: isAtelier
+        ? 'Hält Komposition, Lichtstimmung, Farbwelt und Atmosphäre eng an der Bildvorlage — erschafft daraus ein eigenständiges Originalmotiv mit eigenem Charme.'
+        : 'Hält BPM, Tonart/Camelot, Swing-Pocket, 4-Takt-Dramaturgie und 10-Band-Klangfarbe eng am Original — komponiert darüber eine eigenständige Geschwister-Melodie mit eigenem Charme.',
     }
   }
   if (pct >= 45) {
     return {
       badge: 'CHARAKTER-HOMMAGE',
-      hint: 'Übernimmt Tempo-Zone, Energie-Sog und harmonische Wendungen des Originals mit freier Instrumentierung und neuen Arrangement-Akzenten.',
+      hint: isAtelier
+        ? 'Übernimmt Farbklang und Epochen-Ästhetik der Vorlage mit freier Motiv- und Perspektivwahl.'
+        : 'Übernimmt Tempo-Zone, Energie-Sog und harmonische Wendungen des Originals mit freier Instrumentierung und neuen Arrangement-Akzenten.',
     }
   }
   return {
     badge: 'FREIE NEUINTERPRETATION',
-    hint: 'Übersetzt die harmonische Seele der Vorlage in eine bewusst neue Stil- und Klangwelt.',
+    hint: isAtelier
+      ? 'Übersetzt das Thema der Vorlage in eine bewusst neue visuelle Stil- und Lichtwelt.'
+      : 'Übersetzt die harmonische Seele der Vorlage in eine bewusst neue Stil- und Klangwelt.',
   }
 }
 
@@ -378,7 +384,10 @@ export function App() {
     }
   }
 
-  const twinInfo = describeTwinTier(tab === 'atelier' ? artTwinFidelity : twinFidelity)
+  const twinInfo = describeTwinTier(
+    tab === 'atelier' ? artTwinFidelity : twinFidelity,
+    tab === 'atelier',
+  )
   const geminiFiveHour = status?.quota.find(
     (q) => q.family.includes('Gemini') && q.window.includes('Five'),
   )
