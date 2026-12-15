@@ -8,7 +8,7 @@ on:
 jobs:
   verify:
     name: macOS · Rust, TypeScript & Python DSP
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
