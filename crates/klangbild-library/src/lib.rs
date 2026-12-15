@@ -220,6 +220,15 @@ impl StudioLibrary {
         })
     }
 
+    pub fn rename_project(&self, project_id: &str, title: &str) -> Result<(), LibraryError> {
+        let conn = self.conn()?;
+        conn.execute(
+            "UPDATE projects SET title = ?1, updated_at = ?2 WHERE id = ?3",
+            params![title, Utc::now().to_rfc3339(), project_id],
+        )?;
+        Ok(())
+    }
+
     pub fn next_take_number(&self, project_id: &str) -> Result<u32, LibraryError> {
         let conn = self.conn()?;
         let n: u32 = conn.query_row(
@@ -402,5 +411,11 @@ mod tests {
             loaded.takes[1].agy_conversation_id.as_deref(),
             Some("conv-123")
         );
+
+        lib.rename_project(&proj.id, "Glass Harbour")
+            .expect("rename");
+        let renamed = lib.get_project(&proj.id).expect("reload renamed");
+        assert_eq!(renamed.title, "Glass Harbour");
+        assert_eq!(renamed.takes.len(), 2);
     }
 }

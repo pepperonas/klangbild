@@ -105,6 +105,32 @@ function describeTwinTier(pct: number, isAtelier: boolean): { badge: string; hin
   }
 }
 
+const DEFAULT_ARTIST = 'klangbild Studio'
+const ARTIST_STORAGE_KEY = 'klangbild.artist'
+/** Placeholder title the backend stores until Antigravity has named the work. */
+const UNTITLED = 'Unbenanntes Werk'
+
+function loadSavedArtist(): string {
+  try {
+    return localStorage.getItem(ARTIST_STORAGE_KEY) ?? DEFAULT_ARTIST
+  } catch {
+    return DEFAULT_ARTIST
+  }
+}
+
+function saveArtist(value: string) {
+  try {
+    localStorage.setItem(ARTIST_STORAGE_KEY, value)
+  } catch {
+    // storage unavailable: the field still works for this session
+  }
+}
+
+/** Keeps the title field empty for still-unnamed works so Antigravity names them. */
+function editableTitle(projectTitle: string): string {
+  return projectTitle === UNTITLED ? '' : projectTitle
+}
+
 export function App() {
   const [tab, setTab] = useState<WorkspaceTab>('studio')
   const [status, setStatus] = useState<StudioStatus | null>(null)
@@ -120,8 +146,9 @@ export function App() {
   const [refImageUrl, setRefImageUrl] = useState<string | null>(null)
 
   // Creative parameters ("im Zweifel stark am Original orientieren" -> default 85 %)
-  const [title, setTitle] = useState('Neues Klangbild')
-  const [artist, setArtist] = useState('klangbild Studio')
+  // Empty title -> Antigravity names the work. Artist is remembered across sessions.
+  const [title, setTitle] = useState('')
+  const [artist, setArtist] = useState(loadSavedArtist)
   const [model, setModel] = useState<NeonModel>('gemini-4-neon-high')
   const [twinFidelity, setTwinFidelity] = useState(85)
   const [bpmOverride, setBpmOverride] = useState<string>('')
@@ -237,8 +264,7 @@ export function App() {
     setIngested(res)
     setActiveProject(null)
     setSelectedTakeId(null)
-    const cleanBase = res.title.replace(/\s*\(.*?\)\s*/g, ' ').trim()
-    setTitle(cleanBase ? `${cleanBase} (Twin)` : 'Neues Klangbild')
+    setTitle('')
     if (res.audio_path === null && res.image_path !== null) {
       setTab('atelier')
     }
@@ -302,8 +328,8 @@ export function App() {
       const parsedBpm = bpmOverride.trim() ? Number(bpmOverride) : null
       const proj = await createWork({
         project_id: activeProject?.id ?? null,
-        title: title.trim() || 'Neues Klangbild',
-        artist: artist.trim() || 'klangbild Studio',
+        title: title.trim(),
+        artist: artist.trim() || DEFAULT_ARTIST,
         mode,
         model,
         reference_audio_path: currentRefAudio,
@@ -327,12 +353,13 @@ export function App() {
           visual_style: visualStyle,
           color_mood: colorMood,
           include_typography: includeTypography,
-          title_overlay: includeTypography ? title : null,
+          title_overlay: includeTypography && title.trim() ? title.trim() : null,
         },
         free_text_prompt: freeTextPrompt,
       })
 
       setActiveProject(proj)
+      setTitle(editableTitle(proj.title))
       const newest = proj.takes[proj.takes.length - 1]
       if (newest) setSelectedTakeId(newest.id)
       const updatedList = await listProjects()
@@ -501,7 +528,7 @@ export function App() {
                     onClick={() => {
                       setIngested(null)
                       setActiveProject(proj)
-                      setTitle(proj.title)
+                      setTitle(editableTitle(proj.title))
                       setArtist(proj.artist)
                       const last = proj.takes[proj.takes.length - 1]
                       setSelectedTakeId(last?.id ?? null)
@@ -634,12 +661,12 @@ export function App() {
 
             <div className="meta-inputs">
               <label>
-                <span>Werktitel</span>
+                <span>Werktitel (optional)</span>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Titel des neuen Werks"
+                  placeholder="Leer lassen – Antigravity benennt das Werk"
                 />
               </label>
               <label>
@@ -647,8 +674,11 @@ export function App() {
                 <input
                   type="text"
                   value={artist}
-                  onChange={(e) => setArtist(e.target.value)}
-                  placeholder="klangbild Studio"
+                  onChange={(e) => {
+                    setArtist(e.target.value)
+                    saveArtist(e.target.value)
+                  }}
+                  placeholder={DEFAULT_ARTIST}
                 />
               </label>
             </div>

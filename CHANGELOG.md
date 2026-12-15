@@ -5,6 +5,13 @@ All notable changes to **klangbild** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Work title is optional:** leave *Werktitel* empty and Antigravity invents an original title (written to `title.txt` in the take folder and adopted as the project title, also used for cover typography). A title you type is used as-is.
+- **Artist is remembered:** the last *Artist / Signatur* is stored locally and restored on the next start.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

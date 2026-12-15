@@ -353,6 +353,42 @@ pub struct QuotaLine {
 }
 
 /// Compiles the full clean-room Antigravity CLI task prompt for a new creation turn.
+/// File inside a take directory where `agy` writes the title it invented
+/// when the user left the title field empty.
+pub const TITLE_FILE: &str = "title.txt";
+
+/// Fallback project title while `agy` has not (yet) named the work.
+pub const UNTITLED: &str = "Unbenanntes Werk";
+
+/// The title the user typed, or `None` if `agy` should name the work.
+pub fn user_supplied_title(req: &CreateWorkRequest) -> Option<&str> {
+    Some(req.title.trim()).filter(|t| !t.is_empty() && *t != UNTITLED)
+}
+
+/// Cleans the raw content of [`TITLE_FILE`]: first non-empty line, surrounding
+/// quotes and markdown markers stripped, whitespace collapsed, max 80 chars.
+pub fn sanitize_generated_title(raw: &str) -> Option<String> {
+    let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let stripped = line
+        .trim_start_matches(['#', '*', '-', ' '])
+        .trim_end_matches('*')
+        .trim()
+        .trim_matches(['"', '\'', '„', '“', '”', '«', '»', '`'])
+        .trim();
+    let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    Some(
+        collapsed
+            .chars()
+            .take(80)
+            .collect::<String>()
+            .trim_end()
+            .to_string(),
+    )
+}
+
 pub fn compile_creation_prompt(
     req: &CreateWorkRequest,
     dna: Option<&ReferenceDna>,
@@ -383,12 +419,22 @@ pub fn compile_creation_prompt(
         ),
     };
 
+    let user_title = user_supplied_title(req);
+    let title_line = match user_title {
+        Some(t) => format!("Project Title: \"{t}\""),
+        None => format!(
+            "Project Title: none given — YOU name this work. Invent one short, original, evocative title \
+             (1–4 words, no quotes, no artist name, no reference/third-party titles or trademarks) that fits \
+             the musical and visual character you create, and write ONLY that title as a single line to `{take_dir}/{TITLE_FILE}`."
+        ),
+    };
+
     let mut sections = Vec::new();
     sections.push(format!(
         "You are the master audio-DSP composer & visual art director inside **klangbild**.\n\
-         Project Title: \"{}\" | Artist Tag: \"{}\"\n\
+         {} | Artist Tag: \"{}\"\n\
          Workspace for this Take: `{}`",
-        req.title, req.artist, take_dir
+        title_line, req.artist, take_dir
     ));
 
     if let Some(d) = dna {
@@ -510,10 +556,19 @@ pub fn compile_creation_prompt(
             .collect();
 
         let typo_rule = if req.artwork.include_typography {
-            format!(
-                "Include clean editorial typography reading \"{}\" if tasteful.",
-                req.artwork.title_overlay.as_deref().unwrap_or(&req.title)
-            )
+            match req
+                .artwork
+                .title_overlay
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .or(user_title)
+            {
+                Some(t) => format!("Include clean editorial typography reading \"{t}\" if tasteful."),
+                None => format!(
+                    "Include clean editorial typography reading the title you wrote to `{take_dir}/{TITLE_FILE}` if tasteful."
+                ),
+            }
         } else {
             "Pure artwork without text/watermarks/logos (zero third-party trademarks).".to_string()
         };
@@ -643,6 +698,52 @@ mod tests {
         assert!(prompt.contains("cover_1x1.png"));
         assert!(prompt.contains("stage_16x9.png"));
         assert!(prompt.contains("Warmer Rhodes-Breakdown vor dem letzten Drop."));
+    }
+
+    #[test]
+    fn empty_title_asks_agy_to_name_the_work() {
+        let mut req = sample_request(85, StudioMode::SongAndArtwork);
+        req.title = "   ".to_string();
+        req.artwork.include_typography = true;
+        let prompt = compile_creation_prompt(&req, None, "/opt/dsp", "python", "/tmp/take1");
+        assert!(prompt.contains("YOU name this work"));
+        assert!(prompt.contains("/tmp/take1/title.txt"));
+        assert!(prompt.contains("reading the title you wrote to `/tmp/take1/title.txt`"));
+        assert!(!prompt.contains("Project Title: \"   \""));
+
+        req.title = UNTITLED.to_string();
+        assert!(user_supplied_title(&req).is_none());
+    }
+
+    #[test]
+    fn given_title_is_used_verbatim_and_no_title_file_requested() {
+        let mut req = sample_request(85, StudioMode::SongAndArtwork);
+        req.artwork.include_typography = true;
+        let prompt = compile_creation_prompt(&req, None, "/opt/dsp", "python", "/tmp/take1");
+        assert!(prompt.contains("Project Title: \"Riviera Horizon\""));
+        assert!(prompt.contains("typography reading \"Riviera Horizon\""));
+        assert!(!prompt.contains("title.txt"));
+    }
+
+    #[test]
+    fn generated_title_is_sanitized() {
+        assert_eq!(
+            sanitize_generated_title("\n  \"Neon Tide\"\n"),
+            Some("Neon Tide".into())
+        );
+        assert_eq!(
+            sanitize_generated_title("# **Glass  Harbour**"),
+            Some("Glass Harbour".into())
+        );
+        assert_eq!(
+            sanitize_generated_title("„Abendrot“"),
+            Some("Abendrot".into())
+        );
+        assert_eq!(sanitize_generated_title("  \n \"\" \n"), None);
+        assert_eq!(
+            sanitize_generated_title(&"x".repeat(200)).map(|t| t.len()),
+            Some(80)
+        );
     }
 
     #[test]

@@ -1,9 +1,10 @@
 use base64::Engine as _;
 use klangbild_agy::{AgyRunner, AgyTurnRequest};
 use klangbild_core::{
-    compile_creation_prompt, compile_refinement_prompt, AgyProgressEvent, ArtworkAsset,
-    AspectRatio, CreateWorkRequest, MasteringPreset, NeonModel, ProjectRecord, QaReport, QuotaLine,
-    ReferenceDna, StudioMode,
+    compile_creation_prompt, compile_refinement_prompt, sanitize_generated_title,
+    user_supplied_title, AgyProgressEvent, ArtworkAsset, AspectRatio, CreateWorkRequest,
+    MasteringPreset, NeonModel, ProjectRecord, QaReport, QuotaLine, ReferenceDna, StudioMode,
+    TITLE_FILE, UNTITLED,
 };
 use klangbild_ingest::{IngestPipeline, IngestedReference};
 use klangbild_library::{NewProjectInput, NewTakeInput, StudioLibrary};
@@ -260,7 +261,7 @@ async fn create_work(
         state
             .library
             .create_project(NewProjectInput {
-                title: &req.title,
+                title: user_supplied_title(&req).unwrap_or(UNTITLED),
                 artist: &req.artist,
                 source_kind,
                 source_origin: &origin,
@@ -340,6 +341,18 @@ async fn create_work(
         active_dna.as_ref(),
     )
     .await?;
+
+    // No title given: adopt the one agy invented (written to TITLE_FILE).
+    if user_supplied_title(&req).is_none() && project.title == UNTITLED {
+        if let Ok(raw) = tokio::fs::read_to_string(take_dir.join(TITLE_FILE)).await {
+            if let Some(generated) = sanitize_generated_title(&raw) {
+                state
+                    .library
+                    .rename_project(&project.id, &generated)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
 
     let summary = if outcome.response_text.trim().is_empty() {
         req.free_text_prompt.clone()
