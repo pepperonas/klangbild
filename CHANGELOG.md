@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Work title is optional:** leave *Werktitel* empty and Antigravity invents an original title (written to `title.txt` in the take folder and adopted as the project title, also used for cover typography). A title you type is used as-is.
 - **Artist is remembered:** the last *Artist / Signatur* is stored locally and restored on the next start.
+- **Readable error messages:** every error shown in the app is now a plain German sentence that says what went wrong and what to do, instead of raw tool output. An exhausted Antigravity quota reads e.g. *„Dein Antigravity-Kontingent ist aufgebraucht. Es wird in 13 Std. 22 Min. zurückgesetzt (ca. 13:22 Uhr).“* Also covered: not signed in (`agy login`), no access to the model, service overloaded, no connection, missing `yt-dlp`/`ffmpeg`/`uv`, private/unavailable/age-restricted links, unreadable audio, Demucs running out of memory, a locked or damaged library and failed exports. Unknown failures keep one short *Details* line; the full raw output goes to the log. Stopping a generation is noted in the live log instead of a red banner.
 
 ## [0.1.0] - 2026-12-15
 

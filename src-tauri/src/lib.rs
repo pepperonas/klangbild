@@ -1,5 +1,6 @@
 use base64::Engine as _;
 use klangbild_agy::{AgyRunner, AgyTurnRequest};
+use klangbild_core::errors::describe_io_error;
 use klangbild_core::{
     compile_creation_prompt, compile_refinement_prompt, sanitize_generated_title,
     user_supplied_title, AgyProgressEvent, ArtworkAsset, AspectRatio, CreateWorkRequest,
@@ -97,6 +98,34 @@ fn default_data_dir() -> PathBuf {
     } else {
         PathBuf::from("./studio-data")
     }
+}
+
+/// "„name“" – the file name in German quotes, for messages.
+fn quoted_name(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.display().to_string());
+    format!("„{name}“")
+}
+
+fn export_error(dst: &Path, e: &std::io::Error) -> String {
+    format!(
+        "{} konnte nicht exportiert werden: {}.",
+        quoted_name(dst),
+        describe_io_error(e)
+    )
+}
+
+const TAKE_NOT_FOUND: &str =
+    "Diese Version (Take) wurde nicht gefunden – vielleicht wurde das Werk inzwischen gelöscht.";
+
+fn workspace_error(e: &std::io::Error) -> String {
+    format!(
+        "Der Arbeitsordner für das neue Werk konnte nicht vorbereitet werden: {}.",
+        describe_io_error(e)
+    )
 }
 
 #[tauri::command]
@@ -197,9 +226,13 @@ async fn cancel_generation(state: State<'_, StudioState>) -> Result<bool, String
 #[tauri::command]
 async fn read_media_base64(path: String) -> Result<MediaPayload, String> {
     let p = Path::new(&path);
-    let bytes = tokio::fs::read(p)
-        .await
-        .map_err(|e| format!("Failed reading {}: {e}", p.display()))?;
+    let bytes = tokio::fs::read(p).await.map_err(|e| {
+        format!(
+            "Die Datei {} konnte nicht geladen werden: {}.",
+            quoted_name(p),
+            describe_io_error(&e)
+        )
+    })?;
     let ext = p
         .extension()
         .and_then(|s| s.to_str())
@@ -232,10 +265,17 @@ async fn create_work(
 ) -> Result<ProjectRecord, String> {
     let dna_opt: Option<ReferenceDna> = if let Some(ref dna_p) = req.reference_dna_path {
         if Path::new(dna_p).exists() {
-            let txt = tokio::fs::read_to_string(dna_p)
-                .await
-                .map_err(|e| e.to_string())?;
-            Some(serde_json::from_str(&txt).map_err(|e| e.to_string())?)
+            let txt = tokio::fs::read_to_string(dna_p).await.map_err(|e| {
+                format!(
+                    "Die Analyse der Referenz konnte nicht gelesen werden: {}. \
+                     Bitte die Referenz erneut laden.",
+                    describe_io_error(&e)
+                )
+            })?;
+            Some(serde_json::from_str(&txt).map_err(|_| {
+                "Die Analyse der Referenz ist beschädigt. Bitte die Referenz erneut laden."
+                    .to_string()
+            })?)
         } else {
             None
         }
@@ -285,10 +325,12 @@ async fn create_work(
     let active_dna = dna_opt.or_else(|| project.reference_dna.clone());
     if let Some(ref d) = active_dna {
         let local_dna_path = take_dir.join("ReferenceDna.json");
-        let pretty = serde_json::to_string_pretty(d).map_err(|e| e.to_string())?;
+        let pretty = serde_json::to_string_pretty(d).map_err(|_| {
+            "Die Analyse der Referenz ist beschädigt. Bitte die Referenz erneut laden.".to_string()
+        })?;
         tokio::fs::write(&local_dna_path, pretty)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| workspace_error(&e))?;
         req.reference_dna_path = Some(local_dna_path.to_string_lossy().into_owned());
     }
 
@@ -404,7 +446,7 @@ async fn refine_take(
         .takes
         .iter()
         .find(|t| t.id == take_id)
-        .ok_or_else(|| format!("Take {take_id} not found"))?
+        .ok_or_else(|| TAKE_NOT_FOUND.to_string())?
         .clone();
 
     let prev_take_dir = state
@@ -528,7 +570,7 @@ async fn export_take_bundle(
         .takes
         .iter()
         .find(|t| t.id == take_id)
-        .ok_or_else(|| format!("Take {take_id} not found"))?;
+        .ok_or_else(|| TAKE_NOT_FOUND.to_string())?;
 
     let safe_title: String = project
         .title
@@ -546,9 +588,13 @@ async fn export_take_bundle(
         safe_title.trim(),
         take.take_number
     ));
-    tokio::fs::create_dir_all(&bundle_dir)
-        .await
-        .map_err(|e| e.to_string())?;
+    tokio::fs::create_dir_all(&bundle_dir).await.map_err(|e| {
+        format!(
+            "Der Exportordner {} konnte nicht angelegt werden: {}.",
+            quoted_name(&bundle_dir),
+            describe_io_error(&e)
+        )
+    })?;
 
     let mut exported = Vec::new();
 
@@ -557,7 +603,7 @@ async fn export_take_bundle(
             let dst = bundle_dir.join(format!("{safe_title}.wav"));
             tokio::fs::copy(wav, &dst)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| export_error(&dst, &e))?;
             exported.push(dst.to_string_lossy().into_owned());
         }
     }
@@ -600,12 +646,12 @@ async fn export_take_bundle(
                 if !matches!(status, Ok(s) if s.success()) {
                     tokio::fs::copy(m4a, &dst)
                         .await
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| export_error(&dst, &e))?;
                 }
             } else {
                 tokio::fs::copy(m4a, &dst)
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| export_error(&dst, &e))?;
             }
             exported.push(dst.to_string_lossy().into_owned());
         }
@@ -616,7 +662,7 @@ async fn export_take_bundle(
             let dst = bundle_dir.join(format!("{safe_title} - 18s Drop.m4a"));
             tokio::fs::copy(clip, &dst)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| export_error(&dst, &e))?;
             exported.push(dst.to_string_lossy().into_owned());
         }
     }
@@ -627,7 +673,7 @@ async fn export_take_bundle(
             let dst = bundle_dir.join(art.aspect_ratio.filename_slug());
             tokio::fs::copy(src, &dst)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| export_error(&dst, &e))?;
             exported.push(dst.to_string_lossy().into_owned());
         }
     }

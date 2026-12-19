@@ -15,6 +15,8 @@ import {
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import {
   cancelGeneration,
+  CANCELLED_MESSAGE,
+  formatError,
   createWork,
   deleteProject,
   exportTakeBundle,
@@ -174,6 +176,16 @@ export function App() {
   const [liveLog, setLiveLog] = useState<string[]>([])
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const [exportNotice, setExportNotice] = useState<string | null>(null)
+
+  /** Shows a failure in the banner; a deliberate stop is only noted in the live log. */
+  const reportError = (err: unknown) => {
+    const message = formatError(err)
+    if (message === CANCELLED_MESSAGE) {
+      setLiveLog((prev) => [...prev, '■ Abgebrochen.'])
+    } else {
+      setErrorBanner(message)
+    }
+  }
   const [refineText, setRefineText] = useState('')
   const [refineAudio, setRefineAudio] = useState(true)
   const [refineArt, setRefineArt] = useState(false)
@@ -277,7 +289,7 @@ export function App() {
       const res = await ingestLocalReference(path, useDemucs)
       applyIngestedReference(res)
     } catch (err) {
-      setErrorBanner(String(err))
+      reportError(err)
     } finally {
       setIngesting(false)
     }
@@ -300,7 +312,7 @@ export function App() {
       applyIngestedReference(res)
       setUrlInput('')
     } catch (err) {
-      setErrorBanner(String(err))
+      reportError(err)
     } finally {
       setIngesting(false)
     }
@@ -366,7 +378,7 @@ export function App() {
       setProjects(updatedList)
       fetchStudioStatus().then(setStatus).catch(() => {})
     } catch (err) {
-      setErrorBanner(String(err))
+      reportError(err)
     } finally {
       setRunning(false)
     }
@@ -393,7 +405,7 @@ export function App() {
       setRefineText('')
       setProjects(await listProjects())
     } catch (err) {
-      setErrorBanner(String(err))
+      reportError(err)
     } finally {
       setRunning(false)
     }
@@ -407,7 +419,7 @@ export function App() {
       const out = await exportTakeBundle(activeProject.id, selectedTake.id, dir)
       setExportNotice(`Exportiert (${out.exported_files.length} Dateien): ${out.export_dir}`)
     } catch (err) {
-      setErrorBanner(String(err))
+      reportError(err)
     }
   }
 

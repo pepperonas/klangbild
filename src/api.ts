@@ -12,6 +12,21 @@ import type {
   StudioStatus,
 } from './types'
 
+/** Exact text the backend sends when the user stops a running generation. */
+export const CANCELLED_MESSAGE = 'Die Erstellung wurde abgebrochen.'
+
+/**
+ * Turns whatever a failed call rejected with into the text for the banner.
+ * The backend already sends readable German sentences; this only unwraps
+ * `Error` objects and drops the technical "Error: " prefix.
+ */
+export function formatError(err: unknown): string {
+  const raw =
+    err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '')
+  const text = raw.replace(/^(Error|TypeError):\s*/, '').trim()
+  return text || 'Unbekannter Fehler. Bitte erneut versuchen.'
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }

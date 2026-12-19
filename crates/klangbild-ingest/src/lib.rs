@@ -1,19 +1,205 @@
+use klangbild_core::errors::{describe_io_error, detail_line, with_detail};
 use klangbild_core::ReferenceDna;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use tokio::process::Command;
 
+/// External programs the ingest pipeline relies on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    /// `yt-dlp` – downloads audio from links.
+    YtDlp,
+    /// `ffmpeg` – converts and cuts audio.
+    Ffmpeg,
+    /// `uv sync` – installs the Python analysis environment.
+    UvSync,
+    /// `klangbild_dsp.analyze_dna` – the audio analysis.
+    AnalyzeDna,
+}
+
 #[derive(Debug, Error)]
 pub enum IngestError {
-    #[error("I/O error: {0}")]
+    #[error("Eine Datei konnte nicht gelesen oder gespeichert werden: {}.", describe_io_error(.0))]
     Io(#[from] std::io::Error),
-    #[error("External tool failed ({tool}): {stderr}")]
-    ToolFailed { tool: &'static str, stderr: String },
-    #[error("Invalid JSON output: {0}")]
+    #[error("{}", tool_missing_message(*.0))]
+    ToolMissing(Tool),
+    #[error("{}", tool_failed_message(*.tool, .stderr))]
+    ToolFailed { tool: Tool, stderr: String },
+    #[error("Die Analyse hat ein unlesbares Ergebnis geliefert. Bitte die Referenz erneut laden.")]
     Json(#[from] serde_json::Error),
-    #[error("Unsupported or missing input file: {0}")]
-    InvalidInput(String),
+    #[error("„{0}“ ist kein gültiger Link. Bitte eine Adresse einfügen, die mit http:// oder https:// beginnt.")]
+    InvalidUrl(String),
+    #[error("Die Datei „{0}“ wurde nicht gefunden. Wurde sie verschoben oder gelöscht?")]
+    FileMissing(String),
+    #[error("„{0}“ wird nicht unterstützt. Möglich sind Audiodateien (MP3, M4A, WAV, FLAC, OGG, AAC, Opus, AIFF) und Bilder (PNG, JPG, WEBP, AVIF).")]
+    UnsupportedFile(String),
+    #[error("Unter diesem Link wurde keine Audiospur gefunden. Bitte einen Link zu einem Song oder Video verwenden.")]
+    NoAudioDownloaded,
+}
+
+fn tool_missing_message(tool: Tool) -> String {
+    match tool {
+        Tool::YtDlp => "yt-dlp ist nicht installiert – es wird für Links gebraucht. \
+             Installation im Terminal: `brew install yt-dlp`."
+            .to_string(),
+        Tool::Ffmpeg => {
+            "ffmpeg ist nicht installiert. Installation im Terminal: `brew install ffmpeg`."
+                .to_string()
+        }
+        Tool::UvSync => "uv ist nicht installiert – es richtet die Audioanalyse ein. \
+             Installation im Terminal: `brew install uv`."
+            .to_string(),
+        Tool::AnalyzeDna => {
+            "Die Analyse-Umgebung fehlt. Bitte im Projektordner `cd dsp && uv sync` ausführen."
+                .to_string()
+        }
+    }
+}
+
+fn tool_failed_message(tool: Tool, stderr: &str) -> String {
+    match tool {
+        Tool::YtDlp => describe_ytdlp_failure(stderr),
+        Tool::AnalyzeDna => describe_analysis_failure(stderr),
+        Tool::UvSync => with_detail(
+            "Die Analyse-Umgebung (Python) konnte nicht eingerichtet werden. \
+             Bitte die Internetverbindung prüfen und erneut versuchen.",
+            detail_line(stderr).as_deref(),
+        ),
+        Tool::Ffmpeg => with_detail(
+            "Die Audiodatei konnte nicht umgewandelt werden – sie ist möglicherweise beschädigt.",
+            detail_line(stderr).as_deref(),
+        ),
+    }
+}
+
+fn has(text: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| text.contains(n))
+}
+
+/// Turns `yt-dlp` error output into a sentence the user can act on.
+pub fn describe_ytdlp_failure(stderr: &str) -> String {
+    let lower = stderr.to_ascii_lowercase();
+    let msg = if has(&lower, &["private video"]) {
+        "Dieses Video ist privat und kann nicht geladen werden."
+    } else if has(
+        &lower,
+        &[
+            "confirm your age",
+            "age-restricted",
+            "inappropriate for some users",
+        ],
+    ) {
+        "Dieses Video hat eine Altersbeschränkung und kann ohne Anmeldung nicht geladen werden."
+    } else if has(
+        &lower,
+        &["not a bot", "http error 429", "too many requests"],
+    ) {
+        "Die Plattform blockiert den Download gerade. Bitte später erneut versuchen \
+         oder yt-dlp aktualisieren (`brew upgrade yt-dlp`)."
+    } else if has(&lower, &["requested format is not available"]) {
+        "Für diesen Link gibt es keine ladbare Tonspur."
+    } else if has(
+        &lower,
+        &[
+            "video unavailable",
+            "not available",
+            "has been removed",
+            "no longer available",
+            "http error 404",
+            "does not exist",
+        ],
+    ) {
+        "Dieser Inhalt ist nicht (mehr) verfügbar – vielleicht gelöscht oder in deinem Land gesperrt."
+    } else if has(&lower, &["unsupported url"]) {
+        "Diese Seite wird nicht unterstützt. Funktionieren z. B. YouTube, SoundCloud und Bandcamp."
+    } else if has(&lower, &["http error 403", "forbidden"]) {
+        "Der Download wurde von der Plattform abgelehnt. Meist hilft es, yt-dlp zu aktualisieren \
+         (`brew upgrade yt-dlp`)."
+    } else if has(
+        &lower,
+        &[
+            "unable to download webpage",
+            "getaddrinfo",
+            "nodename nor servname",
+            "name or service not known",
+            "timed out",
+            "network is unreachable",
+            "connection refused",
+        ],
+    ) {
+        "Keine Verbindung zum Internet oder zur Plattform. Bitte die Verbindung prüfen."
+    } else if has(
+        &lower,
+        &["ffmpeg not found", "ffprobe and ffmpeg not found"],
+    ) {
+        "ffmpeg fehlt, damit kann die Tonspur nicht umgewandelt werden. \
+         Installation im Terminal: `brew install ffmpeg`."
+    } else {
+        return with_detail(
+            "Der Link konnte nicht geladen werden.",
+            detail_line(stderr).as_deref(),
+        );
+    };
+    msg.to_string()
+}
+
+/// Turns a Python traceback from the analysis into a sentence the user can act on.
+pub fn describe_analysis_failure(stderr: &str) -> String {
+    let lower = stderr.to_ascii_lowercase();
+    let msg = if has(&lower, &["modulenotfounderror", "no module named"]) {
+        "Die Analyse-Umgebung ist unvollständig. Bitte im Projektordner `cd dsp && uv sync` ausführen."
+    } else if has(
+        &lower,
+        &[
+            "memoryerror",
+            "out of memory",
+            "mps backend out of memory",
+            "killed",
+        ],
+    ) {
+        "Für die Analyse reicht der Arbeitsspeicher nicht. Bitte andere Programme schließen \
+         oder die Stem-Trennung (Demucs) ausschalten."
+    } else if has(
+        &lower,
+        &[
+            "nobackenderror",
+            "libsndfileerror",
+            "format not recognised",
+            "could not be decoded",
+            "invalid data found",
+            "error opening",
+        ],
+    ) {
+        "Die Audiodatei lässt sich nicht lesen – sie ist möglicherweise beschädigt oder in einem \
+         ungewöhnlichen Format. Bitte als WAV oder MP3 versuchen."
+    } else if has(&lower, &["demucs", "torch"]) {
+        "Die Stem-Trennung (Demucs) ist fehlgeschlagen. Bitte ohne Stem-Trennung erneut versuchen."
+    } else {
+        return with_detail(
+            "Die Audioanalyse ist fehlgeschlagen.",
+            detail_line(stderr).as_deref(),
+        );
+    };
+    msg.to_string()
+}
+
+/// Maps a failure to start a program: "not found" means it is not installed.
+fn spawn_error(tool: Tool) -> impl FnOnce(std::io::Error) -> IngestError {
+    move |e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            IngestError::ToolMissing(tool)
+        } else {
+            IngestError::Io(e)
+        }
+    }
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,10 +262,11 @@ impl IngestPipeline {
             .arg("sync")
             .current_dir(&self.dsp_dir)
             .output()
-            .await?;
+            .await
+            .map_err(spawn_error(Tool::UvSync))?;
         if !out.status.success() {
             return Err(IngestError::ToolFailed {
-                tool: "uv sync",
+                tool: Tool::UvSync,
                 stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             });
         }
@@ -94,9 +281,7 @@ impl IngestPipeline {
     ) -> Result<IngestedReference, IngestError> {
         let trimmed = url.trim();
         if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
-            return Err(IngestError::InvalidInput(format!(
-                "Not a valid HTTP(S) URL: {trimmed}"
-            )));
+            return Err(IngestError::InvalidUrl(trimmed.to_string()));
         }
 
         let slot_id = uuid::Uuid::new_v4().to_string();
@@ -108,7 +293,8 @@ impl IngestPipeline {
             .env("PATH", enriched_macos_path())
             .args(["--no-playlist", "--print", "%(title)s", trimmed])
             .output()
-            .await?;
+            .await
+            .map_err(spawn_error(Tool::YtDlp))?;
         let title = if title_out.status.success() {
             let t = String::from_utf8_lossy(&title_out.stdout)
                 .lines()
@@ -144,11 +330,12 @@ impl IngestPipeline {
                 trimmed,
             ])
             .output()
-            .await?;
+            .await
+            .map_err(spawn_error(Tool::YtDlp))?;
 
         if !dl_out.status.success() {
             return Err(IngestError::ToolFailed {
-                tool: "yt-dlp",
+                tool: Tool::YtDlp,
                 stderr: String::from_utf8_lossy(&dl_out.stderr).into_owned(),
             });
         }
@@ -165,9 +352,7 @@ impl IngestPipeline {
             }
         }
 
-        let audio_path = audio_file.ok_or_else(|| {
-            IngestError::InvalidInput("yt-dlp finished without producing an audio file".to_string())
-        })?;
+        let audio_path = audio_file.ok_or(IngestError::NoAudioDownloaded)?;
 
         let dna_json_path = slot_dir.join("ReferenceDna.json");
         let dna = self
@@ -192,10 +377,7 @@ impl IngestPipeline {
         use_demucs: bool,
     ) -> Result<IngestedReference, IngestError> {
         if !file_path.exists() {
-            return Err(IngestError::InvalidInput(format!(
-                "File does not exist: {}",
-                file_path.display()
-            )));
+            return Err(IngestError::FileMissing(display_name(file_path)));
         }
         let title = file_path
             .file_stem()
@@ -220,10 +402,7 @@ impl IngestPipeline {
         }
 
         if !is_audio_file(file_path) {
-            return Err(IngestError::InvalidInput(format!(
-                "Unsupported media extension: {}",
-                file_path.display()
-            )));
+            return Err(IngestError::UnsupportedFile(display_name(file_path)));
         }
 
         // Try extracting embedded cover art from MP3/M4A/FLAC if present
@@ -287,10 +466,10 @@ impl IngestPipeline {
         if !use_demucs {
             cmd.arg("--no-demucs");
         }
-        let out = cmd.output().await?;
+        let out = cmd.output().await.map_err(spawn_error(Tool::AnalyzeDna))?;
         if !out.status.success() {
             return Err(IngestError::ToolFailed {
-                tool: "klangbild_dsp.analyze_dna",
+                tool: Tool::AnalyzeDna,
                 stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             });
         }
@@ -331,10 +510,11 @@ impl IngestPipeline {
                 &out_clip_m4a.to_string_lossy(),
             ])
             .output()
-            .await?;
+            .await
+            .map_err(spawn_error(Tool::Ffmpeg))?;
         if !out.status.success() {
             return Err(IngestError::ToolFailed {
-                tool: "ffmpeg intro clip",
+                tool: Tool::Ffmpeg,
                 stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             });
         }
@@ -391,6 +571,80 @@ pub fn is_image_file(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{describe_analysis_failure, describe_ytdlp_failure, IngestError, Tool};
+
+    #[test]
+    fn ytdlp_failures_read_as_actionable_sentences() {
+        assert!(
+            describe_ytdlp_failure("ERROR: [youtube] x: Private video. Sign in")
+                .starts_with("Dieses Video ist privat")
+        );
+        assert!(
+            describe_ytdlp_failure("ERROR: [youtube] x: Video unavailable")
+                .contains("nicht (mehr) verfügbar")
+        );
+        assert!(
+            describe_ytdlp_failure("ERROR: Requested format is not available")
+                .contains("keine ladbare Tonspur")
+        );
+        assert!(
+            describe_ytdlp_failure("ERROR: Unsupported URL: https://example.com")
+                .contains("nicht unterstützt")
+        );
+        assert!(
+            describe_ytdlp_failure("ERROR: Sign in to confirm you're not a bot")
+                .contains("blockiert")
+        );
+        assert!(describe_ytdlp_failure(
+            "ERROR: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>"
+        )
+        .contains("Keine Verbindung"));
+    }
+
+    #[test]
+    fn a_429_inside_a_video_id_is_not_mistaken_for_rate_limiting() {
+        let msg = describe_ytdlp_failure("ERROR: [youtube] ab429cd: something odd happened");
+        assert_eq!(
+            msg,
+            "Der Link konnte nicht geladen werden. (Details: ERROR: [youtube] ab429cd: something odd happened)"
+        );
+    }
+
+    #[test]
+    fn analysis_tracebacks_are_reduced_to_their_meaning() {
+        let tb = "Traceback (most recent call last):\n  File \"x.py\"\nModuleNotFoundError: No module named 'librosa'\n";
+        assert!(describe_analysis_failure(tb).contains("uv sync"));
+        assert!(
+            describe_analysis_failure("RuntimeError: MPS backend out of memory")
+                .contains("Arbeitsspeicher")
+        );
+        assert!(
+            describe_analysis_failure("soundfile.LibsndfileError: Error opening 'x'")
+                .contains("lässt sich nicht lesen")
+        );
+        assert_eq!(
+            describe_analysis_failure("Traceback ...\nValueError: odd\n"),
+            "Die Audioanalyse ist fehlgeschlagen. (Details: ValueError: odd)"
+        );
+    }
+
+    #[test]
+    fn ingest_errors_never_show_raw_english_wrappers() {
+        let msgs = [
+            IngestError::InvalidUrl("foo".into()).to_string(),
+            IngestError::FileMissing("song.mp3".into()).to_string(),
+            IngestError::UnsupportedFile("notes.txt".into()).to_string(),
+            IngestError::NoAudioDownloaded.to_string(),
+            IngestError::ToolMissing(Tool::YtDlp).to_string(),
+            IngestError::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied)).to_string(),
+        ];
+        for m in &msgs {
+            assert!(!m.contains("error"), "raw wording leaked: {m}");
+        }
+        assert!(msgs[4].contains("brew install yt-dlp"));
+        assert!(msgs[2].contains("„notes.txt“"));
+    }
+
     use super::*;
 
     #[test]

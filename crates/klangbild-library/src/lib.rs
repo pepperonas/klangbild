@@ -1,4 +1,5 @@
 use chrono::Utc;
+use klangbild_core::errors::{describe_io_error, with_detail};
 use klangbild_core::{ArtworkAsset, ProjectRecord, QaReport, ReferenceDna, StudioMode, TakeRecord};
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
@@ -6,14 +7,42 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum LibraryError {
-    #[error("SQLite error: {0}")]
+    #[error("{}", sqlite_message(.0))]
     Sqlite(#[from] rusqlite::Error),
-    #[error("Serialization error: {0}")]
+    #[error("Ein gespeichertes Werk ist beschädigt und konnte nicht gelesen werden.")]
     Json(#[from] serde_json::Error),
-    #[error("I/O error: {0}")]
+    #[error("Die Werkbibliothek konnte eine Datei nicht lesen oder speichern: {}.", describe_io_error(.0))]
     Io(#[from] std::io::Error),
-    #[error("Not found: {0}")]
-    NotFound(String),
+    #[error("Dieses Werk wurde nicht gefunden – vielleicht wurde es inzwischen gelöscht.")]
+    ProjectNotFound(String),
+}
+
+fn sqlite_message(err: &rusqlite::Error) -> String {
+    use rusqlite::ErrorCode;
+    match err.sqlite_error_code() {
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => {
+            "Die Werkbibliothek ist gerade gesperrt. Läuft klangbild vielleicht zweimal? \
+             Bitte kurz warten und erneut versuchen."
+                .to_string()
+        }
+        Some(ErrorCode::DiskFull) => {
+            "Die Werkbibliothek kann nicht speichern – der Speicherplatz ist voll.".to_string()
+        }
+        Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen) => {
+            "Auf die Werkbibliothek kann nicht zugegriffen werden. Bitte die Zugriffsrechte \
+             für ~/Library/Application Support/io.celox.klangbild prüfen."
+                .to_string()
+        }
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => {
+            "Die Werkbibliothek ist beschädigt. Bitte eine Sicherung der Datei \
+             ~/Library/Application Support/io.celox.klangbild wiederherstellen."
+                .to_string()
+        }
+        _ => with_detail(
+            "Die Werkbibliothek konnte nicht gelesen oder gespeichert werden.",
+            Some(&err.to_string()),
+        ),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -250,7 +279,7 @@ impl StudioLibrary {
         let mut rows = stmt.query(params![project_id])?;
         let row = rows
             .next()?
-            .ok_or_else(|| LibraryError::NotFound(format!("Project {project_id}")))?;
+            .ok_or_else(|| LibraryError::ProjectNotFound(project_id.to_string()))?;
 
         let dna_str: Option<String> = row.get(7)?;
         let reference_dna = dna_str.as_deref().map(serde_json::from_str).transpose()?;
@@ -344,6 +373,19 @@ impl StudioLibrary {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn library_errors_read_as_plain_german() {
+        let nf = super::LibraryError::ProjectNotFound("abc".into()).to_string();
+        assert!(nf.starts_with("Dieses Werk wurde nicht gefunden"));
+        let busy = super::LibraryError::Sqlite(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(5),
+            None,
+        ))
+        .to_string();
+        assert!(busy.contains("gesperrt"), "{busy}");
+    }
+
     use super::*;
     use klangbild_core::AspectRatio;
 
